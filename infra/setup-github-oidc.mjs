@@ -8,6 +8,7 @@
 //   node setup-github-oidc.mjs --repo owner/name [--region us-east-1]
 // Prints the role ARN; save it as the repository variable AWS_DEPLOY_ROLE_ARN.
 
+import { execSync } from 'node:child_process'
 import { STSClient, GetCallerIdentityCommand } from '@aws-sdk/client-sts'
 import {
   IAMClient, ListOpenIDConnectProvidersCommand, CreateOpenIDConnectProviderCommand,
@@ -28,6 +29,25 @@ const ROLE = 'drivesync-github-deploy'
 const ISSUER = 'token.actions.githubusercontent.com'
 const iam = new IAMClient({ region: REGION })
 const sts = new STSClient({ region: REGION })
+
+/**
+ * GitHub's OIDC subject prefix for the repo. Newer repos use immutable ids
+ * (repo:owner@123/name@456), older ones repo:owner/name. Ask GitHub which one applies.
+ */
+function subjectPrefix() {
+  if (args['sub-prefix']) return args['sub-prefix']
+  try {
+    const out = execSync(`gh api repos/${REPO}/actions/oidc/customization/sub`, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    const prefix = JSON.parse(out).sub_claim_prefix
+    if (prefix) return prefix
+  } catch {
+    /* gh not installed, not signed in, or repo uses the default subject */
+  }
+  return `repo:${REPO}`
+}
 
 async function main() {
   const account = (await sts.send(new GetCallerIdentityCommand({}))).Account
@@ -56,7 +76,7 @@ async function main() {
         StringEquals: {
           [`${ISSUER}:aud`]: 'sts.amazonaws.com',
           // only this repository's 'production' environment, which GitHub limits to the main branch
-          [`${ISSUER}:sub`]: `repo:${REPO}:environment:production`,
+          [`${ISSUER}:sub`]: `${subjectPrefix()}:environment:production`,
         },
       },
     }],

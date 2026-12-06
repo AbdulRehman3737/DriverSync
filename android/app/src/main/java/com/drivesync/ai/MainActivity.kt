@@ -1,6 +1,7 @@
 package com.drivesync.ai
 
 import android.Manifest
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -162,9 +163,14 @@ private fun SetupScreen(resumeCount: Int) {
                 Button(
                     enabled = server.isNotBlank() && code.length == 6,
                     onClick = {
+                        val url = server.trim().trimEnd('/')
+                        val parsed = url.toHttpUrlOrNull()
+                        if (parsed == null || parsed.encodedPath != "/" || url.count { it == ':' } > 2) {
+                            pairStatus = "That server address isn't valid. Example: https://xxxx.lambda-url.us-east-1.on.aws"
+                            return@Button
+                        }
                         pairStatus = "Pairing…"
                         scope.launch {
-                            val url = server.trim().trimEnd('/')
                             val result = withContext(Dispatchers.IO) {
                                 runCatching { ApiClient.pair(url, code, "${Build.MANUFACTURER} ${Build.MODEL}") }
                             }
