@@ -1,0 +1,101 @@
+name: CI and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  api-web:
+    name: API tests + web build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            api/package-lock.json
+            web/package-lock.json
+      - name: API - install
+        working-directory: api
+        run: npm ci
+      - name: API - test
+        working-directory: api
+        run: npm test
+      - name: API - build
+        working-directory: api
+        run: npm run build
+      - name: Web - install
+        working-directory: web
+        run: npm ci
+      - name: Web - type-check and build
+        working-directory: web
+        run: npm run build
+
+  android:
+    name: Android unit tests + debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test and build
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew test assembleDebug --console=plain
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: drivesync-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+
+  deploy:
+    name: Deploy to AWS
+    # only after tests pass, only for pushes to main (never for pull requests)
+    needs: [api-web, android]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # lets GitHub sign in to AWS with OIDC (no stored AWS keys)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            api/package-lock.json
+            web/package-lock.json
+            infra/package-lock.json
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+      - name: Install
+        run: |
+          npm ci --prefix api
+          npm ci --prefix web
+          npm ci --prefix infra
+      - name: Deploy (build, package, update Lambda)
+        run: node infra/deploy.mjs
+      - name: Smoke test
+        run: |
+          URL=$(aws lambda get-function-url-config --function-name drivesync-api --query FunctionUrl --output text)
+          echo "Dashboard: $URL" >> "$GITHUB_STEP_SUMMARY"
+          curl -fsS "${URL%/}/api/health"

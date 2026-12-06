@@ -6,8 +6,8 @@
 //   node deploy.mjs [--region us-east-1] [--password "<owner password>"] [--email you@example.com] [--skip-build]
 //   node deploy.mjs --package-only        (just build infra/drivesync-api.zip, no AWS calls)
 //
-// --password is required on the first deploy (stored as a bcrypt hash in SSM); later deploys keep it
-// unless --password is given again. --email creates a budget alert that mails you if spend goes above $0.01.
+// On the first deploy the script asks for the dashboard owner password (hidden input) and stores only
+// its bcrypt hash in SSM. Later deploys keep it; use --set-password to change it. --email creates a budget alert that mails you if spend goes above $0.01.
 
 import { execSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -121,7 +121,13 @@ async function secrets() {
   const hashName = `${SSM_PREFIX}/owner-password-hash`
   const jwtName = `${SSM_PREFIX}/jwt-secret`
   const existing = await getParam(hashName)
-  const password = typeof args.password === 'string' ? args.password : process.env.DRIVESYNC_PASSWORD
+  let password = typeof args.password === 'string' ? args.password : process.env.DRIVESYNC_PASSWORD
+  if (!password && (!existing || args['set-password'])) {
+    if (!process.stdin.isTTY) throw new Error('First deploy: run in a terminal to type the owner password, or set DRIVESYNC_PASSWORD')
+    password = await askHidden('  Choose the dashboard owner password (min 8 characters): ')
+    const again = await askHidden('  Type it again: ')
+    if (password !== again) throw new Error('Passwords did not match')
+  }
   if (password) {
     if (password.length < 8) throw new Error('Password must be at least 8 characters')
     await ssm.send(new PutParameterCommand({ Name: hashName, Value: bcrypt.hashSync(password, 10), Type: 'SecureString', Overwrite: true }))
@@ -178,6 +184,34 @@ async function role(account) {
     }),
   }))
   return arn
+}
+
+/** Reads a line from the terminal without echoing it. */
+function askHidden(prompt) {
+  return new Promise((resolve) => {
+    const stdin = process.stdin
+    process.stdout.write(prompt)
+    stdin.setRawMode(true)
+    stdin.resume()
+    stdin.setEncoding('utf8')
+    let value = ''
+    const onData = (chunk) => {
+      for (const ch of chunk) { // a paste arrives as one chunk
+        const code = ch.charCodeAt(0)
+        if (code === 13 || code === 10 || code === 4) {
+          stdin.setRawMode(false)
+          stdin.pause()
+          stdin.off('data', onData)
+          process.stdout.write(String.fromCharCode(10))
+          return resolve(value)
+        }
+        if (code === 3) process.exit(130) // Ctrl+C
+        if (code === 127 || code === 8) value = value.slice(0, -1)
+        else if (code >= 32) value += ch
+      }
+    }
+    stdin.on('data', onData)
+  })
 }
 
 function sh(cmd, cwd) {
