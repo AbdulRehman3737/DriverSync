@@ -123,6 +123,33 @@ It prints the dashboard URL. Run it again to deploy new code; the password is ke
 
 > Use an IAM user or role for deploying, not the root account's access keys.
 
+### Pause and resume AWS
+
+**AWS is currently paused.** The Lambda's reserved concurrency is set to 0, so it refuses every request with HTTP 429, and refused requests are never billed. GitHub Actions still runs the tests but skips the deploy.
+
+Nothing has been deleted:
+- the table and its data
+- the SSM parameters and password
+- the Function URL (the phone's pairing stays valid)
+- the IAM roles
+- the budget alert
+
+All of these sit in the Always-Free tier.
+
+Resume:
+
+```powershell
+aws lambda delete-function-concurrency --function-name drivesync-api
+gh variable set AWS_DEPLOY_ENABLED --body true
+```
+
+Pause again:
+
+```powershell
+aws lambda put-function-concurrency --function-name drivesync-api --reserved-concurrent-executions 0
+gh variable set AWS_DEPLOY_ENABLED --body false
+```
+
 ## API
 
 | Method | Path | Auth | Purpose |

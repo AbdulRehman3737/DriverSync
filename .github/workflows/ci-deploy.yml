@@ -68,9 +68,10 @@ jobs:
 
   deploy:
     name: Deploy to AWS
-    # only after tests pass, only for pushes to main (never for pull requests)
+    # only after tests pass, only for pushes to main (never for pull requests),
+    # and only while the repository variable AWS_DEPLOY_ENABLED is "true" (AWS can be paused; see README)
     needs: [api-web, android]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.AWS_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment: production
     concurrency:
