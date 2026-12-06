@@ -29,6 +29,11 @@ object CarState {
     @Volatile var artSentForTrack: String? = null
     /** Spotify's own high-resolution cover link (https://i.scdn.co/...), when the player exposes one. */
     @Volatile var artUrl: String? = null
+    /** Album art for the car display (JPEG, up to 720 px) and the song it belongs to. */
+    @Volatile var artJpeg: ByteArray? = null
+    @Volatile var artKey: String? = null
+    /** Latest location fix, shared with the car display. */
+    @Volatile var location: android.location.Location? = null
     @Volatile var lastError: String? = null
     @Volatile var lastUploadTs: Long = 0
     @Volatile var queued: Int = 0

@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import com.drivesync.ai.carlink.CarLink
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
@@ -36,8 +37,10 @@ class TelemetryService : Service(), LocationListener {
 
     private val tick = object : Runnable {
         override fun run() {
-            recordSnapshot()
-            io.execute(::flush)
+            if (prefs.isPaired) { // the cloud dashboard; the car display reads live state itself
+                recordSnapshot()
+                io.execute(::flush)
+            }
             handler.postDelayed(this, INTERVAL_MS)
         }
     }
@@ -51,12 +54,14 @@ class TelemetryService : Service(), LocationListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!prefs.isPaired || !hasLocationPermission(this)) {
+        // Runs for the cloud dashboard and/or the car display; uploads happen only when paired with the server.
+        if (!hasLocationPermission(this)) {
             stopSelf()
             return START_NOT_STICKY
         }
         startInForeground()
         startLocation()
+        CarLink.start(this)
         handler.removeCallbacks(tick)
         handler.post(tick)
         running = true
@@ -65,6 +70,7 @@ class TelemetryService : Service(), LocationListener {
 
     override fun onDestroy() {
         running = false
+        CarLink.stop(this)
         handler.removeCallbacks(tick)
         runCatching { getSystemService(LocationManager::class.java).removeUpdates(this) }
         io.shutdown()
@@ -76,6 +82,7 @@ class TelemetryService : Service(), LocationListener {
         // prefer GPS fixes; accept a network fix only when GPS is stale
         if (prev == null || location.provider == LocationManager.GPS_PROVIDER || ageMs(prev) > 15_000) {
             lastLocation = location
+            CarState.location = location
         }
     }
 
@@ -83,7 +90,7 @@ class TelemetryService : Service(), LocationListener {
         val lm = getSystemService(LocationManager::class.java)
         try {
             for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
-                if (lm.isProviderEnabled(p)) lm.requestLocationUpdates(p, 2000L, 0f, this, Looper.getMainLooper())
+                if (lm.isProviderEnabled(p)) lm.requestLocationUpdates(p, 1000L, 0f, this, Looper.getMainLooper())
             }
         } catch (e: SecurityException) {
             CarState.lastError = "Location permission missing"

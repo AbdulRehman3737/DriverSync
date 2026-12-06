@@ -17,7 +17,8 @@ Everything runs on AWS **Always-Free** services: Lambda, DynamoDB (provisioned 5
 | --- | --- |
 | `api/` | NestJS API: auth, phone pairing, telemetry ingest, live state, trips. Jest tests. |
 | `web/` | React + Vite dashboard: login, live map, now playing, navigation, pair phone. Builds into `api/public`. |
-| `android/` | Kotlin + Jetpack Compose phone app. Unit tests for the Maps parser, the media mapper and the offline queue. |
+| `android/app` | Kotlin + Jetpack Compose phone app. Unit tests for the Maps parser, the media mapper, the offline queue and the car link. |
+| `android/car` | **DriveSync Car**, the head unit app: album art, directions and a live map, fed straight from the phone over its hotspot. |
 | `tools/simulate-drive.mjs` | Replays a fake drive, so you can test the dashboard without the car. |
 | `infra/deploy.mjs` | One-command AWS deploy with AWS SDK v3. |
 
@@ -72,6 +73,34 @@ Install `android/app/build/outputs/apk/debug/app-debug.apk` on the phone or head
 How it reads the apps:
 - **Spotify**: through Android's media session API (title, artist, album art, play state). Spotify needs no special setup.
 - **Google Maps**: by parsing its ongoing navigation notification (next turn, distance, ETA, remaining distance and time). This notification is not a public API, so the parser in `MapsNotificationParser.kt` is defensive and covered by unit tests.
+
+## Car display (head unit app)
+
+**DriveSync Car** (`android/car`) runs on the car's aftermarket Android head unit, in place of Android Auto. It shows large album art with play/pause/skip, Google Maps' next turn, ETA and remaining distance, and a dark live map with the route, the trail behind you and your speed.
+
+It talks to the phone directly over the local network, not through AWS. Updates are near-instant and need no mobile data, except for map tiles and routes, which come through the phone's hotspot.
+
+```
+Phone app ──local Wi-Fi (phone hotspot), port 47800──▶ DriveSync Car on the head unit
+   └──HTTPS──▶ AWS (remote dashboard, unchanged)
+```
+
+Setup:
+1. Build both apps with `.\gradlew assembleDebug` in `android/`, or download the APKs from the latest GitHub Actions run: `drivesync-debug-apk` (phone) and `drivesync-car-debug-apk` (head unit). Install `android/car/build/outputs/apk/debug/car-debug.apk` on the head unit, for example from a USB stick with its file manager.
+2. Turn on the phone's hotspot and connect the head unit's Wi-Fi to it.
+3. In the phone app, switch on **Share my drive**. Then under **Car display**, tap **Pair car display**.
+4. Open DriveSync Car on the head unit. It finds the phone by itself and asks for the 6-digit code. Type the code and you're done: from then on it reconnects automatically.
+5. Optional: set DriveSync Car as the head unit's auto-start app, if the unit has that setting. The app also tries to open itself at boot.
+
+How it finds the phone: on the phone's hotspot, the phone is the network's gateway, so the head unit tries that address first. On a shared Wi-Fi network, it uses DNS-SD (`_drivesync._tcp`). You can also type the phone's address, which the phone app shows under Car display.
+
+Security:
+- Pairing codes last 5 minutes, work once and allow 5 tries.
+- Each display gets its own random token, and the phone stores only its SHA-256 hash.
+- The phone answers only private, local addresses and ignores anything arriving over mobile data.
+- **Forget car displays** on the phone revokes every display at once.
+
+Map tiles come from OpenStreetMap and are cached on the head unit (up to about 300 MB), so they still show where signal is poor. Routes come from OSRM.
 
 ## Deploy to AWS
 

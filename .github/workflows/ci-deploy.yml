@@ -53,11 +53,17 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew test assembleDebug --console=plain
-      - name: Upload APK
+      - name: Upload phone APK
         uses: actions/upload-artifact@v4
         with:
           name: drivesync-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+      - name: Upload head unit APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: drivesync-car-debug-apk
+          path: android/car/build/outputs/apk/debug/car-debug.apk
           retention-days: 14
 
   deploy:

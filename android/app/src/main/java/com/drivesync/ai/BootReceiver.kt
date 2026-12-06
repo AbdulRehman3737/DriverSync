@@ -9,7 +9,7 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         val prefs = Prefs(context)
-        if (prefs.syncEnabled && prefs.isPaired && TelemetryService.hasLocationPermission(context)) {
+        if (prefs.syncEnabled &&TelemetryService.hasLocationPermission(context)) {
             runCatching { TelemetryService.start(context) }
         }
     }

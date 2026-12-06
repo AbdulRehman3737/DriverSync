@@ -5,6 +5,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.PlaybackState
 import android.media.session.MediaSessionManager
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
@@ -52,13 +54,42 @@ class DriveSyncNotificationListener : NotificationListenerService() {
             return flat.split(':').any { ComponentName.unflattenFromString(it) == me }
         }
 
-        /** Reads active media sessions (Spotify first) into [CarState]. Needs notification access. */
-        fun refreshMedia(context: Context) {
-            if (!isEnabled(context)) return
-            val msm = context.getSystemService(MediaSessionManager::class.java) ?: return
-            val controllers = runCatching {
+        private fun controllers(context: Context): List<MediaController>? {
+            if (!isEnabled(context)) return null
+            val msm = context.getSystemService(MediaSessionManager::class.java) ?: return null
+            return runCatching {
                 msm.getActiveSessions(ComponentName(context, DriveSyncNotificationListener::class.java))
-            }.getOrElse { return }
+            }.getOrNull()
+        }
+
+        /** Play / pause / skip on the player that is shown (sent from the car display). */
+        fun control(context: Context, command: String): Boolean {
+            val app = CarState.media?.app ?: return false
+            val c = controllers(context)?.firstOrNull { it.packageName == app } ?: return false
+            val t = c.transportControls
+            when (command) {
+                "play" -> t.play()
+                "pause" -> t.pause()
+                "toggle" -> if (c.playbackState?.state == PlaybackState.STATE_PLAYING) t.pause() else t.play()
+                "next" -> t.skipToNext()
+                "previous" -> t.skipToPrevious()
+                else -> return false
+            }
+            return true
+        }
+
+        private var lastRefresh = 0L
+
+        /** Like [refreshMedia], but skips the work if it ran less than [maxAgeMs] ago. */
+        fun refreshMediaIfStale(context: Context, maxAgeMs: Long) {
+            if (android.os.SystemClock.elapsedRealtime() - lastRefresh >= maxAgeMs) refreshMedia(context)
+        }
+
+        /** Reads active media sessions (Spotify first) into [CarState]. Needs notification access. */
+        @Synchronized
+        fun refreshMedia(context: Context) {
+            lastRefresh = android.os.SystemClock.elapsedRealtime()
+            val controllers = controllers(context) ?: return
 
             val sessions = controllers.map { c ->
                 val md = c.metadata
@@ -79,6 +110,8 @@ class DriveSyncNotificationListener : NotificationListenerService() {
                     it.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: it.getBitmap(MediaMetadata.METADATA_KEY_ART)
                 }
                 CarState.artDataUrl = bmp?.let(::toDataUrl)
+                CarState.artJpeg = bmp?.let(::toJpeg)
+                CarState.artKey = key?.let { Integer.toHexString(it.hashCode()) }
                 val uris = controller?.metadata?.let { md ->
                     listOf(MediaMetadata.METADATA_KEY_ALBUM_ART_URI, MediaMetadata.METADATA_KEY_ART_URI, MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
                         .mapNotNull { md.getString(it) }
@@ -89,6 +122,14 @@ class DriveSyncNotificationListener : NotificationListenerService() {
             }
             CarState.media = media
         }
+
+        /** Album art for the car display: JPEG up to 720 px. */
+        private fun toJpeg(bmp: Bitmap): ByteArray? = runCatching {
+            val side = minOf(720, maxOf(bmp.width, bmp.height))
+            val out = ByteArrayOutputStream()
+            Bitmap.createScaledBitmap(bmp, side, side, true).compress(Bitmap.CompressFormat.JPEG, 90, out)
+            out.toByteArray()
+        }.getOrNull()
 
         /** Album art as a 512 px JPEG data URL, sharp enough to fill the dashboard (kept under ~180 KB). */
         private fun toDataUrl(bmp: Bitmap): String? = runCatching {

@@ -30,5 +30,10 @@ class Prefs(context: Context) {
 
     fun clearDestination() = sp.edit().remove("destination").remove("destLat").remove("destLng").apply()
 
+    /** SHA-256 hashes of car display tokens (see CarPairing). */
+    var carTokenHashes: Set<String>
+        get() = sp.getStringSet("carTokens", emptySet()).orEmpty().toSet()
+        set(v) = sp.edit().putStringSet("carTokens", v).apply()
+
     val isPaired get() = !deviceToken.isNullOrEmpty() && serverUrl.isNotEmpty()
 }

@@ -1,6 +1,7 @@
 package com.drivesync.ai
 
 import android.Manifest
+import com.drivesync.ai.carlink.CarLink
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import android.content.Context
 import android.content.Intent
@@ -85,7 +86,7 @@ private fun SetupScreen(resumeCount: Int) {
     var pairStatus by remember { mutableStateOf<String?>(null) }
     // If sharing was switched on but the service is not running (app updated, killed by the system),
     // resume it as soon as the app is opened.
-    val canSync = prefs.syncEnabled && prefs.isPaired && TelemetryService.hasLocationPermission(context)
+    val canSync = prefs.syncEnabled && TelemetryService.hasLocationPermission(context)
     LaunchedEffect(Unit) {
         if (canSync && !TelemetryService.running) runCatching { TelemetryService.start(context) }
     }
@@ -217,7 +218,7 @@ private fun SetupScreen(resumeCount: Int) {
                 Text("Share my drive", Modifier.weight(1f))
                 Switch(
                     checked = syncOn,
-                    enabled = paired && location,
+                    enabled = location,
                     onCheckedChange = { on ->
                         prefs.syncEnabled = on
                         syncOn = on
@@ -251,8 +252,58 @@ private fun SetupScreen(resumeCount: Int) {
                 }
             }) { Text(if (finding) "Finding place…" else "Navigate with Google Maps") }
         }
+
+        Section("5. Car display") { CarDisplaySection(syncOn) }
         Spacer(Modifier.padding(8.dp))
     }
+}
+
+/** Pairs the DriveSync Car app on the head unit with this phone (local network only). */
+@Composable
+private fun CarDisplaySection(syncOn: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val pairing = remember { CarLink.pairing(context) }
+    var code by remember { mutableStateOf(pairing.code) }
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    var paired by remember { mutableIntStateOf(pairing.pairedCount) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = System.currentTimeMillis()
+            code = pairing.code?.takeIf { now < pairing.codeExpiresAt }
+            paired = pairing.pairedCount
+            delay(1000)
+        }
+    }
+    val seen = CarLink.lastDisplaySeen
+
+    Text(
+        "Shows your music, Google Maps directions and a live map on the car's screen. " +
+            "Turn on your phone's hotspot, connect the head unit to it and open DriveSync Car there.",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    when {
+        !syncOn -> Text("Switch on \"Share my drive\" above first: the car display reads from it.", color = MaterialTheme.colorScheme.error)
+        code != null -> {
+            val left = ((pairing.codeExpiresAt - now) / 1000).coerceAtLeast(0)
+            Text(code!!.chunked(3).joinToString(" "), style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.SemiBold)
+            Text("Enter this on the car screen · expires in ${left / 60}:${"%02d".format(left % 60)}", style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { pairing.cancelCode(); code = null }) { Text("Cancel") }
+        }
+        else -> Button(onClick = { code = pairing.newCode() }) { Text(if (paired > 0) "Pair another car display" else "Pair car display") }
+    }
+    if (syncOn) {
+        val status = when {
+            seen > 0 && now - seen < 10_000 -> "Car display connected"
+            paired > 0 -> "$paired car display${if (paired > 1) "s" else ""} paired · not connected right now"
+            else -> null
+        }
+        status?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        val addresses = remember(now / 10_000) { CarLink.localAddresses() }
+        if (addresses.isNotEmpty()) {
+            Text("Phone address (if the car screen asks): ${addresses.joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    if (paired > 0) TextButton(onClick = { pairing.forgetAll(); paired = 0 }) { Text("Forget car displays") }
 }
 
 @Composable

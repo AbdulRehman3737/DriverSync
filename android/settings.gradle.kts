@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "DriveSync"
-include(":app")
+include(":app", ":car")
